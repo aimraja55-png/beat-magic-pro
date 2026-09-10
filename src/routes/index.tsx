@@ -5,6 +5,7 @@ import { planEdit, type DirectorPlan } from "@/lib/director.functions";
 import { MASTER_STYLE, adaptiveHoldSeconds, microCutStride, refPick } from "@/lib/masterStyle";
 import { scanSpectrum, type SpectrumScan } from "@/lib/spectrum";
 import { buildSubjectCutout } from "@/lib/cutout";
+import { applyMove, makeMoveDeck, type MoveSpec } from "@/lib/moves";
 import wmLogoAsset from "@/assets/beat-singh-logo.png.asset.json";
 
 export const Route = createFileRoute("/")({
@@ -731,7 +732,18 @@ function drawFrame(
   // (no random per-frame shake — motion stays smooth and professional)
 
   let entryAlpha = 1;
-  if (progress < 0.25) {
+  // ── 200 DYNAMIC MOVEMENT PRESETS ──
+  // The photo flies in from its assigned direction/zoom/tilt, settles exactly in
+  // place and then stays rock-steady (only a whisper of drift remains).
+  if (move) {
+    const mv = applyMove(move, progress, W, H);
+    dx = dx * 0.35 + mv.dx;
+    dy = dy * 0.35 + mv.dy;
+    scale *= mv.scaleMul;
+    rot = mv.rot;
+    if (mv.blur > 0.3) filter = (filter + ` blur(${mv.blur.toFixed(2)}px)`).trim();
+    entryAlpha = Math.min(1, 0.15 + (progress / Math.max(0.06, move.settle * 0.5)) * 0.95);
+  } else if (progress < 0.25) {
     const p = progress / 0.25; const inv = 1 - EASE(p); entryAlpha = EASE(p);
     switch (style.entry) {
       case "slideL": dx -= W * 0.6 * inv; break;
@@ -740,23 +752,9 @@ function drawFrame(
       case "slideD": dy += H * 0.6 * inv; break;
       case "zoomIn": scale *= 0.6 + 0.4 * EASE(p); break;
       case "spinIn": rot += inv * 0.8 * style.rotDir; scale *= 0.6 + 0.4 * EASE(p); break;
-      case "irisIn": break;
       case "blurIn": filter = (filter + ` blur(${inv * 14}px)`).trim(); break;
-      case "glitchIn": dx += (Math.random() - 0.5) * 40 * inv; dy += (Math.random() - 0.5) * 20 * inv; break;
       case "chromaIn": filter = (filter + ` saturate(${1 + inv * 0.8})`).trim(); break;
-      case "fadeIn": /* alpha handled above */ break;
-      case "liquidIn": {
-        // Liquid ripple = strong blur decaying + slight vertical wobble
-        filter = (filter + ` blur(${inv * 18}px) saturate(${1 + inv * 0.6})`).trim();
-        dy += Math.sin(progress * Math.PI * 6) * 12 * inv; break;
-      }
-      case "shatterIn": {
-        // Random offset that snaps into place (glass shatter re-assembling)
-        const jitter = inv * 60;
-        dx += (Math.sin(style.seed) * 0.5 + 0.5 - 0.5) * jitter;
-        dy += (Math.cos(style.seed * 1.3) * 0.5 + 0.5 - 0.5) * jitter;
-        rot += inv * 0.12 * style.rotDir; break;
-      }
+      default: break;
     }
   }
   if (progress > 0.8 && style.exit !== "none") {
@@ -835,27 +833,24 @@ function drawFrame(
     ctx.fillStyle = `rgba(255,255,255,${Math.min(0.1, (flash - 0.62) * 0.26)})`;
     ctx.fillRect(0, 0, W, H);
   }
-  // ── SUBJECT-FORWARD LAYERING (background removed, always on) ──
-  // The pre-computed cutout keeps the person crisp in front of a softly darkened
-  // backdrop and glides on its own smooth path — clean, no neon glow, no bloom.
+  // ── OCCASIONAL SUBJECT LAYERING ──
+  // Used only on some photos (never every one). The cut-out subject glides in from
+  // the bottom or the side and joins the frame — the full photo stays underneath,
+  // so no black or empty area is ever revealed behind it.
   if (cutout) {
     const k = Math.max(0.34, Math.min(1, dropSplit));
-    ctx.save();
-    ctx.globalAlpha = 0.16 + 0.14 * k;
-    ctx.fillStyle = "#05040a";
-    ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-
+    const inSlide = 1 - EASE(Math.min(1, progress / 0.3));
     const fit = Math.min(W / cutout.width, H / cutout.height);
     const s = fit * (1 + 0.05 + 0.07 * k + punch * 0.05);
     const cw = cutout.width * s, ch = cutout.height * s;
-    const px = Math.sin(progress * Math.PI) * W * 0.03 * style.panX + dx * 0.25;
-    const py = -H * 0.012 * k + dy * 0.25;
+    let px = dx * 0.25;
+    let py = -H * 0.012 * k + dy * 0.25;
+    if (reveal === "up") py += H * 0.5 * inSlide;
+    else if (reveal === "left") px -= W * 0.5 * inSlide;
+    else px += W * 0.5 * inSlide;
     ctx.save();
-    ctx.globalAlpha = entryAlpha;
-    ctx.filter = progress < 0.12 ? `blur(${(0.12 - progress) * 40}px)` : "none";
+    ctx.globalAlpha = entryAlpha * (1 - inSlide * 0.25);
     ctx.drawImage(cutout, (W - cw) / 2 + px, (H - ch) / 2 + py, cw, ch);
-    ctx.filter = "none";
     ctx.restore();
   }
 
