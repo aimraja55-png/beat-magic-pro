@@ -1445,7 +1445,7 @@ function Editor() {
         // ── DROP-SYNCED LAYER SPLIT: rises on a bass transient, snaps back smoothly ──
         const target = punch > 0.6 ? Math.min(1, (punch - 0.6) / 0.32) : 0;
         dropSplit += (target - dropSplit) * (target > dropSplit ? 0.55 : 0.12);
-        if (item) drawFrame(ctx, item.img, W, H, item.style, local, punch, flash, shimmer, lowPower, dropSplit, item.cutout);
+        if (item) drawFrame(ctx, item.img, W, H, item.style, local, punch, flash, shimmer, lowPower, dropSplit, item.cutout, item.move, item.reveal);
         if (drawWM) drawWatermark(ctx, W, H, t);
         // Throttle React updates to 1% steps — no re-render churn per frame
         const p = Math.min(0.95, (t / targetDuration) * 0.95);
