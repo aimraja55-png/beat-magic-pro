@@ -1315,7 +1315,8 @@ function Editor() {
       };
 
       type DrawImg = CanvasImageSource & { width: number; height: number };
-      const seq: { img: DrawImg; style: StylePack; cutout: DrawImg | null }[] = [];
+      const seq: { img: DrawImg; style: StylePack; cutout: DrawImg | null; move: MoveSpec; reveal: "up" | "left" | "right" }[] = [];
+      const moveDeck = makeMoveDeck(Math.floor(Math.random() * 1e9) + 1);
       const recentStyles: StylePack[] = [];
       // Zero-repetition memory across renders for this same audio file
       const bannedStyles = new Set<string>(getUsedStyles(audioFile));
@@ -1337,7 +1338,13 @@ function Editor() {
         const { mood } = segmentMood(beats, segA, segB);
         const style = styleForMood(mood, seed, recentStyles, bannedStyles, runSalt + i);
         if (isCalmAt((segA + segB) / 2)) { /* mood already resolves calm passages */ }
-        seq.push({ img: imgs[idx], style, cutout: cutouts[idx] ?? null });
+        // every beat gets a different one of the 200 movements — no repeats in a row
+        const move = moveDeck[i % moveDeck.length];
+        const revealRoll = mulberry32(seed ^ 0x5f3a)();
+        const reveal: "up" | "left" | "right" = revealRoll < 0.6 ? "up" : revealRoll < 0.8 ? "left" : "right";
+        // background is cut only occasionally (~1 in 4 shots), never on every photo
+        const useCutout = mulberry32(seed ^ 0x91b1)() < 0.26;
+        seq.push({ img: imgs[idx], style, cutout: useCutout ? (cutouts[idx] ?? null) : null, move, reveal });
         recentStyles.push(style);
         usedThisRun.push(style.base, style.entry, style.exit);
         if (recentStyles.length > 4) recentStyles.shift();
