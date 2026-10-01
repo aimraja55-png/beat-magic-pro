@@ -4,7 +4,6 @@ import fixWebmDuration from "fix-webm-duration";
 import { planEdit, type DirectorPlan } from "@/lib/director.functions";
 import { MASTER_STYLE, adaptiveHoldSeconds, microCutStride, refPick } from "@/lib/masterStyle";
 import { scanSpectrum, type SpectrumScan } from "@/lib/spectrum";
-import { buildSubjectCutout } from "@/lib/cutout";
 import { applyMove, makeMoveDeck, type MoveSpec } from "@/lib/moves";
 import wmLogoAsset from "@/assets/beat-singh-logo.png.asset.json";
 
@@ -1257,15 +1256,6 @@ function Editor() {
       setPrepLabel("सभी assets तैयार — रेंडरिंग शुरू…");
       await waitForNextPaint();
 
-      // ── SUBJECT CUTOUTS (once per photo, reused for every frame) ──
-      // Foreground/background split used only on drop hits; ~0ms per frame at render time.
-      const cutouts: (CanvasImageSource & { width: number; height: number } | null)[] = [];
-      for (let i = 0; i < imgs.length; i++) {
-        const c = buildSubjectCutout(imgs[i], Math.max(W, H) * (lowEnd ? 0.45 : 0.62));
-        cutouts.push(c ? c.canvas : null);
-        if (i % 2 === 1) await waitForNextPaint();
-      }
-      setLog("AI subject cutout तैयार — drop पर layering चालू");
 
       // ── DEEP-EMOTIONAL BEAT MAPPING ──
       // Classify the whole song first — dictates cut density + effect ferocity
@@ -1342,9 +1332,8 @@ function Editor() {
         const move = moveDeck[i % moveDeck.length];
         const revealRoll = mulberry32(seed ^ 0x5f3a)();
         const reveal: "up" | "left" | "right" = revealRoll < 0.6 ? "up" : revealRoll < 0.8 ? "left" : "right";
-        // background is cut only occasionally (~1 in 4 shots), never on every photo
-        const useCutout = mulberry32(seed ^ 0x91b1)() < 0.26;
-        seq.push({ img: imgs[idx], style, cutout: useCutout ? (cutouts[idx] ?? null) : null, move, reveal });
+        // background cutout permanently disabled — photo stays whole and solid
+        seq.push({ img: imgs[idx], style, cutout: null, move, reveal });
         recentStyles.push(style);
         usedThisRun.push(style.base, style.entry, style.exit);
         if (recentStyles.length > 4) recentStyles.shift();
