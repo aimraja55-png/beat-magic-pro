@@ -1,5 +1,6 @@
 # Roadmap
 - [x] 400 named movement styles
-- [ ] Remove background cutout entirely
-- [ ] Full project report (start → today) for launch
-- [ ] Final bug/perf polish before Play Store launch
+- [x] Remove background cutout entirely
+- [x] Full project report (start → today)
+- [x] Final bug check (app checks clean)
+- [ ] Play Store wrapping — needs the user's Google Play Developer account
