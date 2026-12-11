@@ -2,9 +2,8 @@
  * 400 DYNAMIC MOVEMENT PRESETS (exact catalogue)
  *
  * Every entry below is one of the 400 named movements. Each name is parsed into a
- * concrete parametric spec (entry direction, zoom, tilt, elastic bounce, entry blur,
- * post-settle micro drift), so the photo ENTERS the frame with that movement and then
- * LOCKS perfectly still in its correct place — never shaking, never trembling.
+ * concrete parametric spec (entry direction, zoom, tilt, elastic bounce, entry blur),
+ * so the photo ENTERS the frame with that movement and then LOCKS perfectly still.
  *
  * The whole catalogue is derived once at module load (pure math, no per-frame cost),
  * which keeps rendering zero-lag.
@@ -23,8 +22,6 @@ export type MoveSpec = {
   bounce: number;
   /** entry blur in px (decays to 0) */
   blur: number;
-  /** post-settle micro drift (very small, smooth) */
-  drift: { x: number; y: number; z: number };
   /** fraction of the segment spent entering */
   settle: number;
 };
@@ -434,19 +431,6 @@ Raju Bhaiya Ultimate Engine Lock`
   .map((s) => s.trim())
   .filter(Boolean);
 
-const DRIFTS: { x: number; y: number; z: number }[] = [
-  { x: 0, y: 0, z: 0.5 },
-  { x: 0.5, y: 0, z: 0.25 },
-  { x: -0.5, y: 0, z: 0.25 },
-  { x: 0, y: -0.5, z: 0.35 },
-  { x: 0, y: 0.5, z: 0.35 },
-  { x: 0.3, y: -0.3, z: 0.4 },
-  { x: -0.3, y: 0.3, z: 0.4 },
-  { x: 0, y: 0, z: -0.4 },
-  { x: 0.2, y: 0.2, z: -0.25 },
-  { x: -0.2, y: -0.2, z: 0.6 },
-];
-
 /** Turn a movement NAME into its concrete motion parameters. */
 function specFromName(name: string, i: number): MoveSpec {
   const n = name.toLowerCase();
@@ -508,7 +492,6 @@ function specFromName(name: string, i: number): MoveSpec {
   if (has("instant", "snap", "cut", "fast", "rapid", "turbo", "whip", "lightning", "hyper", "swift")) settle = 0.2;
   if (has("slow", "soft", "smooth", "gentle", "floating", "drift", "cinematic", "fade")) settle = 0.42;
 
-  const drift = DRIFTS[i % DRIFTS.length];
   const sign = i % 2 === 0 ? 1 : -1;
 
   return {
@@ -520,7 +503,6 @@ function specFromName(name: string, i: number): MoveSpec {
     rot0: rot * sign,
     bounce,
     blur,
-    drift,
     settle,
   };
 }
@@ -537,17 +519,16 @@ const easeOutBack = (x: number, amount: number) => {
 
 export type MoveDelta = { dx: number; dy: number; scaleMul: number; rot: number; blur: number };
 
-/** entry animation → then the photo is rock-steady in place */
+/** entry animation → then the photo is exactly locked in place */
 export function applyMove(m: MoveSpec, progress: number, W: number, H: number): MoveDelta {
-  const s = Math.max(0, Math.min(1, progress / m.settle));
+  const t = Math.max(0, Math.min(1, progress));
+  const s = Math.max(0, Math.min(1, t / m.settle));
   const e = m.bounce > 0 ? easeOutBack(s, m.bounce) : easeOutCubic(s);
   const inv = 1 - e;
-  const post = progress <= m.settle ? 0 : (progress - m.settle) / (1 - m.settle);
-  const soft = easeOutCubic(post);
   return {
-    dx: m.fromX * W * inv + m.drift.x * W * 0.02 * soft,
-    dy: m.fromY * H * inv + m.drift.y * H * 0.016 * soft,
-    scaleMul: (m.z0 + (m.z1 - m.z0) * e) * (1 + m.drift.z * 0.045 * soft),
+    dx: m.fromX * W * inv,
+    dy: m.fromY * H * inv,
+    scaleMul: m.z0 + (m.z1 - m.z0) * e,
     rot: m.rot0 * inv,
     blur: m.blur * Math.max(0, inv),
   };

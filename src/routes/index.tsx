@@ -636,12 +636,12 @@ function pickStylePack(seed: number, recent: StylePack[] = [], banned: Set<strin
   return { base, entry, exit, filter: pick(filters), panX: rand() * 2 - 1, panY: rand() * 2 - 1, rotDir: rand() > 0.5 ? 1 : -1, seed };
 }
 const EASE = (x: number) => 1 - Math.pow(1 - x, 3);
+const vignetteCache = new WeakMap<CanvasRenderingContext2D, CanvasGradient>();
 
 function drawFrame(
   ctx: CanvasRenderingContext2D, img: CanvasImageSource & { width: number; height: number }, W: number, H: number,
-  style: StylePack, progress: number, punch: number, flash: number, shimmer: number, lowPower = false,
-  dropSplit = 0, cutout: (CanvasImageSource & { width: number; height: number }) | null = null,
-  move: MoveSpec | null = null, reveal: "up" | "left" | "right" = "up",
+  style: StylePack, progress: number, punch: number, flash: number, lowPower = false,
+  move: MoveSpec | null = null,
 ) {
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
   let filter = "";
@@ -659,7 +659,7 @@ function drawFrame(
   let scale = baseScale; let dx = 0, dy = 0, rot = 0;
   const eased = EASE(progress);
 
-  switch (style.base) {
+  if (!move) switch (style.base) {
     case "kenburns":
       scale *= 1.05 + 0.12 * eased + 0.18 * punch;
       dx = style.panX * 60 * eased; dy = style.panY * 40 * eased; break;
@@ -736,9 +736,9 @@ function drawFrame(
   // place and then stays rock-steady (only a whisper of drift remains).
   if (move) {
     const mv = applyMove(move, progress, W, H);
-    dx = dx * 0.35 + mv.dx;
-    dy = dy * 0.35 + mv.dy;
-    scale *= mv.scaleMul;
+    dx = mv.dx;
+    dy = mv.dy;
+    scale = baseScale * mv.scaleMul;
     rot = mv.rot;
     if (mv.blur > 0.3) filter = (filter + ` blur(${mv.blur.toFixed(2)}px)`).trim();
     entryAlpha = Math.min(1, 0.15 + (progress / Math.max(0.06, move.settle * 0.5)) * 0.95);
@@ -773,8 +773,7 @@ function drawFrame(
       }
     }
   }
-  // No forced rotation/tilt — photo geometry stays true (9:16 frame, black padding)
-  rot = 0;
+  // Entry rotation settles back to zero; photos retain their true aspect ratio.
   const dw = img.width * scale; const dh = img.height * scale;
   const needIris = (style.entry === "irisIn" && progress < 0.25) || (style.exit === "irisOut" && progress > 0.8);
   ctx.save();
@@ -790,7 +789,8 @@ function drawFrame(
   ctx.filter = filter || "none";
   ctx.globalAlpha = entryAlpha;
   // Subtle directional smear only on fast whips — no glow stacking, no bloom
-  const trails = lowPower ? 1 : Math.min(3, Math.round(1 + punch * 1.5 + (style.base === "whipPan" ? 2 : 0)));
+  const entering = move !== null && progress < move.settle;
+  const trails = lowPower || !entering ? 1 : Math.min(3, Math.round(1 + punch * 1.5 + (style.base === "whipPan" ? 2 : 0)));
   for (let k = trails; k >= 2; k--) {
     const f = k / trails;
     ctx.globalAlpha = entryAlpha * 0.08 * (1 - f);
@@ -832,30 +832,13 @@ function drawFrame(
     ctx.fillStyle = `rgba(255,255,255,${Math.min(0.1, (flash - 0.62) * 0.26)})`;
     ctx.fillRect(0, 0, W, H);
   }
-  // ── OCCASIONAL SUBJECT LAYERING ──
-  // Used only on some photos (never every one). The cut-out subject glides in from
-  // the bottom or the side and joins the frame — the full photo stays underneath,
-  // so no black or empty area is ever revealed behind it.
-  if (cutout) {
-    const k = Math.max(0.34, Math.min(1, dropSplit));
-    const inSlide = 1 - EASE(Math.min(1, progress / 0.3));
-    const fit = Math.min(W / cutout.width, H / cutout.height);
-    const s = fit * (1 + 0.05 + 0.07 * k + punch * 0.05);
-    const cw = cutout.width * s, ch = cutout.height * s;
-    let px = dx * 0.25;
-    let py = -H * 0.012 * k + dy * 0.25;
-    if (reveal === "up") py += H * 0.5 * inSlide;
-    else if (reveal === "left") px -= W * 0.5 * inSlide;
-    else px += W * 0.5 * inSlide;
-    ctx.save();
-    ctx.globalAlpha = entryAlpha * (1 - inSlide * 0.25);
-    ctx.drawImage(cutout, (W - cw) / 2 + px, (H - ch) / 2 + py, cw, ch);
-    ctx.restore();
+  let g = vignetteCache.get(ctx);
+  if (!g) {
+    g = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.78);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, "rgba(0,0,0,0.38)");
+    vignetteCache.set(ctx, g);
   }
-
-
-  const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.78);
-  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.38)");
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 }
 
@@ -1305,7 +1288,7 @@ function Editor() {
       };
 
       type DrawImg = CanvasImageSource & { width: number; height: number };
-      const seq: { img: DrawImg; style: StylePack; cutout: DrawImg | null; move: MoveSpec; reveal: "up" | "left" | "right" }[] = [];
+      const seq: { img: DrawImg; style: StylePack; move: MoveSpec }[] = [];
       const moveDeck = makeMoveDeck(Math.floor(Math.random() * 1e9) + 1);
       const recentStyles: StylePack[] = [];
       // Zero-repetition memory across renders for this same audio file
@@ -1330,10 +1313,8 @@ function Editor() {
         if (isCalmAt((segA + segB) / 2)) { /* mood already resolves calm passages */ }
         // every beat gets a different one of the 200 movements — no repeats in a row
         const move = moveDeck[i % moveDeck.length];
-        const revealRoll = mulberry32(seed ^ 0x5f3a)();
-        const reveal: "up" | "left" | "right" = revealRoll < 0.6 ? "up" : revealRoll < 0.8 ? "left" : "right";
         // background cutout permanently disabled — photo stays whole and solid
-        seq.push({ img: imgs[idx], style, cutout: null, move, reveal });
+        seq.push({ img: imgs[idx], style, move });
         recentStyles.push(style);
         usedThisRun.push(style.base, style.entry, style.exit);
         if (recentStyles.length > 4) recentStyles.shift();
@@ -1390,7 +1371,7 @@ function Editor() {
       let lastFrameAt = performance.now();
       let lastDrawAt = 0;
       let lastProgress = -1;
-      let dropSplit = 0;
+      let activeCutIndex = 0;
       const perfMem = (performance as Performance & {
         memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
       }).memory;
@@ -1419,8 +1400,8 @@ function Editor() {
         const abs = audioEl.currentTime;
         const t = abs - startOffset;
         if (t >= targetDuration) { stop = true; return; }
-        let i = 0;
-        while (i < cutTimes.length - 2 && cutTimes[i + 1] <= t) i++;
+        while (activeCutIndex < cutTimes.length - 2 && cutTimes[activeCutIndex + 1] <= t) activeCutIndex++;
+        const i = activeCutIndex;
         const segStart = cutTimes[i]; const segEnd = cutTimes[i + 1];
         const segLen = Math.max(0.05, segEnd - segStart);
         const local = Math.min(1, Math.max(0, (t - segStart) / segLen));
@@ -1429,12 +1410,8 @@ function Editor() {
         // whip-blur on cuts — apply that character, clamped so it never blows out.
         const punch = Math.min(1, sampleEnv(beats.kickEnv, beats.hop, abs) * MASTER_STYLE.punchGain * strengthGain);
         const flash = Math.min(1, sampleEnv(beats.clapEnv, beats.hop, abs) * MASTER_STYLE.blurGain * strengthGain);
-        const shimmer = sampleEnv(beats.hatEnv, beats.hop, abs);
         const item = seq[Math.min(i, seq.length - 1)];
-        // ── DROP-SYNCED LAYER SPLIT: rises on a bass transient, snaps back smoothly ──
-        const target = punch > 0.6 ? Math.min(1, (punch - 0.6) / 0.32) : 0;
-        dropSplit += (target - dropSplit) * (target > dropSplit ? 0.55 : 0.12);
-        if (item) drawFrame(ctx, item.img, W, H, item.style, local, punch, flash, shimmer, lowPower, dropSplit, item.cutout, item.move, item.reveal);
+        if (item) drawFrame(ctx, item.img, W, H, item.style, local, punch, flash, lowPower, item.move);
         if (drawWM) drawWatermark(ctx, W, H, t);
         // Throttle React updates to 1% steps — no re-render churn per frame
         const p = Math.min(0.95, (t / targetDuration) * 0.95);
