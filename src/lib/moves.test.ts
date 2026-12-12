@@ -1,17 +1,18 @@
-import { describe, expect, test } from "bun:test";
 import { MOVES, applyMove } from "./moves";
 
-describe("movement entry stability", () => {
-  test("all 400 presets settle into a fixed frame with no residual drift", () => {
-    expect(MOVES.length).toBe(400);
+function assert(condition: boolean, message: string) {
+  if (!condition) throw new Error(message);
+}
 
-    for (const move of MOVES) {
-      const settled = applyMove(move, 1, 1080, 1920);
-      expect(settled.dx).toBe(0);
-      expect(settled.dy).toBe(0);
-      expect(settled.scaleMul).toBe(1);
-      expect(settled.rot).toBe(0);
-      expect(settled.blur).toBe(0);
-    }
-  });
-});
+assert(MOVES.length === 400, `Expected 400 moves, received ${MOVES.length}`);
+
+for (const move of MOVES) {
+  const settled = applyMove(move, 1, 1080, 1920);
+  assert(Math.abs(settled.dx) < 1e-9, `${move.name} leaves horizontal drift`);
+  assert(Math.abs(settled.dy) < 1e-9, `${move.name} leaves vertical drift`);
+  assert(settled.scaleMul === 1, `${move.name} leaves a zoom offset`);
+  assert(Math.abs(settled.rot) < 1e-9, `${move.name} leaves a rotation`);
+  assert(settled.blur === 0, `${move.name} leaves blur`);
+}
+
+console.log("Passed: all 400 movement presets settle with no residual motion.");
